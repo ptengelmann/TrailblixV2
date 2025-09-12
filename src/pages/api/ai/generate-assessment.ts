@@ -1,9 +1,10 @@
+// src/pages/api/ai/generate-assessment.ts - Fixed Version
 import type { NextApiRequest, NextApiResponse } from 'next'
 import Anthropic from '@anthropic-ai/sdk'
 import { rateLimit } from '@/utils/rate-limit'
 
 const limiter = rateLimit({
-  interval: 60 * 1000, // 1 minute
+  interval: 60 * 1000,
   uniqueTokenPerInterval: 500,
 })
 
@@ -11,11 +12,13 @@ const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY!,
 })
 
-// Comprehensive question templates for each assessment type
+// FIXED: Match your database types exactly
+type AssessmentType = 'personality' | 'skills' | 'values' | 'interests'
+
 const QUESTION_TEMPLATES = {
   personality: {
     count: 15,
-    categories: ['leadership', 'workstyle', 'teamwork', 'communication', 'decision_making'],
+    categories: ['leadership', 'workstyle', 'teamwork', 'communication', 'decision_making'] as const,
     prompt: `Generate 15 personality assessment questions for career guidance. 
     Focus on work-related personality traits that impact career success.
     Each question should help identify:
@@ -31,7 +34,7 @@ const QUESTION_TEMPLATES = {
   
   skills: {
     count: 20,
-    categories: ['technical', 'management', 'communication', 'analytical', 'creative'],
+    categories: ['technical', 'management', 'communication', 'analytical', 'creative'] as const,
     prompt: `Generate 20 comprehensive skills assessment questions covering:
     - Technical skills (relevant to modern workplace)
     - Management and leadership capabilities
@@ -46,7 +49,7 @@ const QUESTION_TEMPLATES = {
   
   values: {
     count: 12,
-    categories: ['balance', 'growth', 'impact', 'security', 'autonomy'],
+    categories: ['balance', 'growth', 'impact', 'security', 'autonomy'] as const,
     prompt: `Generate 12 work values assessment questions to identify what matters most in career decisions:
     - Work-life balance and flexibility
     - Professional growth and learning opportunities
@@ -60,7 +63,7 @@ const QUESTION_TEMPLATES = {
   
   interests: {
     count: 18,
-    categories: ['technology', 'business', 'creative', 'social', 'analytical', 'hands_on'],
+    categories: ['technology', 'business', 'creative', 'social', 'analytical', 'hands_on'] as const,
     prompt: `Generate 18 career interests questions covering diverse industries and work types:
     - Technology and innovation
     - Business and entrepreneurship  
@@ -74,9 +77,6 @@ const QUESTION_TEMPLATES = {
   }
 } as const
 
-type AssessmentType = keyof typeof QUESTION_TEMPLATES
-
-// Type for question template
 interface QuestionTemplate {
   count: number
   categories: readonly string[]
@@ -105,7 +105,7 @@ export default async function handler(
   try {
     const { type } = req.body
 
-    // Validate assessment type
+    // FIXED: Validate assessment type with proper typing
     if (!type || !Object.keys(QUESTION_TEMPLATES).includes(type)) {
       return res.status(400).json({ 
         error: 'Invalid assessment type',
@@ -125,7 +125,7 @@ export default async function handler(
     // Validate generated questions
     const validatedQuestions = validateQuestions(questions, template)
     
-    if (validatedQuestions.length < Math.floor(template.count * 0.8)) {
+    if (validatedQuestions.length < Math.floor(template.count * 0.7)) {
       throw new Error(`Insufficient valid questions generated. Expected ~${template.count}, got ${validatedQuestions.length}`)
     }
 
@@ -139,15 +139,15 @@ export default async function handler(
       metadata: {
         type: assessmentType,
         count: validatedQuestions.length,
-        categories: Array.from(template.categories), // Convert readonly array to mutable array
-        generated_at: new Date().toISOString()
+        categories: Array.from(template.categories),
+        generated_at: new Date().toISOString(),
+        version: '2.0'
       }
     })
 
   } catch (error) {
     console.error('Assessment generation error:', error)
     
-    // Handle different types of errors
     if (error instanceof Error) {
       if (error.message.includes('API key')) {
         return res.status(500).json({
@@ -185,7 +185,7 @@ async function generateQuestionsWithRetry(
       console.log(`Attempt ${attempt}/${maxRetries} for ${type} assessment`)
 
       const response = await anthropic.messages.create({
-        model: 'claude-3-5-sonnet-20241022', // Using latest model
+        model: 'claude-3-5-sonnet-20241022',
         max_tokens: 4000,
         temperature: 0.7,
         messages: [
@@ -198,32 +198,45 @@ async function generateQuestionsWithRetry(
 
       const content = response.content[0]
       if (content.type === 'text') {
-        // Extract JSON from the response with improved parsing
-        const jsonMatch = content.text.match(/\[[\s\S]*?\](?=\s*$|$)/m)
-        if (jsonMatch) {
-          try {
-            const questions = JSON.parse(jsonMatch[0])
-            if (Array.isArray(questions) && questions.length > 0) {
-              return questions
+        // Enhanced JSON extraction with multiple patterns
+        const patterns = [
+          /\[[\s\S]*?\](?=\s*$|$)/m,  // JSON at end
+          /```json\s*(\[[\s\S]*?\])\s*```/m,  // Code block
+          /(\[[\s\S]*?\])/m  // Any JSON array
+        ]
+        
+        for (const pattern of patterns) {
+          const match = content.text.match(pattern)
+          if (match) {
+            try {
+              const jsonStr = match[1] || match[0]
+              const questions = JSON.parse(jsonStr)
+              if (Array.isArray(questions) && questions.length > 0) {
+                return questions
+              }
+            } catch (parseError) {
+              console.error('Pattern parse error:', parseError)
+              continue
             }
-          } catch (parseError) {
-            console.error('JSON parsing error:', parseError)
-            throw new Error('Failed to parse AI response as valid JSON')
           }
         }
         
-        // Try alternative JSON extraction
-        const lines = content.text.split('\n')
-        const jsonLines = lines.filter(line => line.trim().startsWith('{') || line.trim().startsWith('['))
-        if (jsonLines.length > 0) {
+        // Fallback: Try to extract questions manually
+        const lines = content.text.split('\n').filter(line => 
+          line.trim().includes('"question"') || 
+          line.trim().includes('"options"') ||
+          line.trim().includes('"category"')
+        )
+        
+        if (lines.length > 10) {
           try {
-            const jsonStr = jsonLines.join('\n')
+            const jsonStr = '[' + lines.join('\n') + ']'
             const questions = JSON.parse(jsonStr)
             if (Array.isArray(questions)) {
               return questions
             }
           } catch (parseError) {
-            console.error('Alternative parsing failed:', parseError)
+            console.error('Manual extraction failed:', parseError)
           }
         }
       }
@@ -237,24 +250,21 @@ async function generateQuestionsWithRetry(
       if (error && typeof error === 'object' && 'status' in error) {
         const anthropicError = error as any
         
-        // Don't retry client errors (except rate limits)
         if (anthropicError.status >= 400 && anthropicError.status < 500 && anthropicError.status !== 429) {
           throw error
         }
         
-        // Wait before retrying on server errors or rate limits
         if (anthropicError.status === 529 || anthropicError.status === 429) {
-          const waitTime = Math.min(2000 * attempt, 10000) // Progressive backoff
-          console.log(`Waiting ${waitTime}ms before retry...`)
+          const waitTime = Math.min(2000 * attempt, 10000)
+          console.log(`AI service busy, waiting ${waitTime}ms before retry...`)
           await new Promise(resolve => setTimeout(resolve, waitTime))
           continue
         }
       }
       
-      // Wait before retrying other errors
       if (attempt < maxRetries) {
         const waitTime = 1000 * attempt
-        console.log(`Waiting ${waitTime}ms before retry...`)
+        console.log(`Error occurred, waiting ${waitTime}ms before retry...`)
         await new Promise(resolve => setTimeout(resolve, waitTime))
       }
     }
@@ -270,8 +280,12 @@ function validateQuestions(questions: any[], template: QuestionTemplate): any[] 
   }
 
   const validQuestions = questions.filter((q, index) => {
-    // Check required fields
-    if (!q.question || typeof q.question !== 'string') {
+    if (!q || typeof q !== 'object') {
+      console.warn(`Question ${index} is not a valid object`)
+      return false
+    }
+    
+    if (!q.question || typeof q.question !== 'string' || q.question.trim().length < 10) {
       console.warn(`Question ${index} missing or invalid question text`)
       return false
     }
@@ -286,13 +300,7 @@ function validateQuestions(questions: any[], template: QuestionTemplate): any[] 
       return false
     }
 
-    // Check if category is valid for this assessment type
-    if (!template.categories.includes(q.category)) {
-      console.warn(`Question ${index} has invalid category: ${q.category}`)
-      // Allow it but note the warning
-    }
-
-    // Check option quality
+    // Validate and clean options
     const validOptions = q.options.filter((opt: any) => 
       typeof opt === 'string' && opt.trim().length > 0
     )
@@ -302,12 +310,47 @@ function validateQuestions(questions: any[], template: QuestionTemplate): any[] 
       return false
     }
 
-    // Update with only valid options
-    q.options = validOptions
+    // Clean and normalize the question
+    q.question = q.question.trim()
+    q.options = validOptions.map((opt: string) => opt.trim())
+    q.category = q.category.toLowerCase().replace(/\s+/g, '_')
+
+    // Ensure category is valid (but don't reject if not)
+    if (!template.categories.includes(q.category as any)) {
+      console.warn(`Question ${index} has non-standard category: ${q.category}`)
+      // Map to closest category or use first category
+      const categoryMap: Record<string, string> = {
+        'leadership': 'leadership',
+        'work_style': 'workstyle',
+        'teamwork': 'teamwork',
+        'communication': 'communication',
+        'decision_making': 'decision_making',
+        'technical': 'technical',
+        'management': 'management',
+        'analytical': 'analytical',
+        'creative': 'creative',
+        'balance': 'balance',
+        'growth': 'growth',
+        'impact': 'impact',
+        'security': 'security',
+        'autonomy': 'autonomy',
+        'technology': 'technology',
+        'business': 'business',
+        'social': 'social',
+        'hands_on': 'hands_on'
+      }
+      
+      q.category = categoryMap[q.category] || template.categories[0]
+    }
 
     return true
   })
 
   console.log(`Validated ${validQuestions.length}/${questions.length} questions`)
+  
+  // Ensure we have questions from different categories
+  const categoryCount = new Set(validQuestions.map(q => q.category)).size
+  console.log(`Questions span ${categoryCount} categories`)
+  
   return validQuestions
 }

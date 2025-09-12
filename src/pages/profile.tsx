@@ -236,6 +236,31 @@ export default function Profile() {
     }
   }
 
+  // Add this function right after your imports (around line 50):
+const calculateProfileCompletion = (data: ProfileData): number => {
+  let score = 0
+  const checks = [
+    { condition: !!data.jobTitle?.trim(), weight: 15, name: 'Job Title' },
+    { condition: !!data.experienceLevel, weight: 10, name: 'Experience Level' },
+    { condition: !!data.industry?.trim(), weight: 10, name: 'Industry' },
+    { condition: !!data.location?.trim(), weight: 8, name: 'Location' },
+    { condition: data.skills.length >= 3, weight: 20, name: 'Skills (3+)' },
+    { condition: !!data.careerGoals?.trim(), weight: 15, name: 'Career Goals' },
+    { condition: data.careerPriorities.length >= 3, weight: 10, name: 'Career Priorities (3+)' },
+    { condition: !!data.careerIntent, weight: 5, name: 'Career Intent' },
+    { condition: Object.keys(data.intentAnswers).length >= 3, weight: 10, name: 'Intent Details' },
+    { condition: !!data.salaryExpectations?.trim(), weight: 2, name: 'Salary Expectations' },
+    { condition: !!data.preferredWorkEnvironment, weight: 2, name: 'Work Environment' },
+    { condition: !!data.portfolioUrl?.trim() || !!data.linkedinUrl?.trim(), weight: 3, name: 'Professional Links' }
+  ]
+  
+  checks.forEach(({ condition, weight }) => {
+    if (condition) score += weight
+  })
+  
+  return Math.min(Math.max(score, 0), 100)
+}
+
   const saveProfile = async () => {
     try {
       setSaving(true)
@@ -252,35 +277,41 @@ export default function Profile() {
         return
       }
 
+      // ADD THIS LINE: Calculate profile completion score
+    const profileCompletion = calculateProfileCompletion(profileData)
+    console.log(`Calculated profile completion: ${profileCompletion}%`)
+
+
       const profilePayload = {
-        user_id: user!.id,
-        current_role_title: profileData.jobTitle,
-        job_title: profileData.jobTitle,
-        experience_level: profileData.experienceLevel,
-        industry: profileData.industry,
-        location: profileData.location,
-        skills: profileData.skills,
-        career_goals: profileData.careerGoals,
-        salary_expectations: profileData.salaryExpectations && profileData.salaryExpectations !== '' 
-          ? parseInt(profileData.salaryExpectations) 
-          : null,
-        career_intent: profileData.careerIntent,
-        intent_answers: profileData.intentAnswers,
-        current_job_satisfaction: profileData.currentJobSatisfaction,
-        specific_challenges: profileData.specificChallenges,
-        target_timeframe: profileData.targetTimeframe,
-        career_priorities: profileData.careerPriorities,
-        preferred_work_environment: profileData.preferredWorkEnvironment || null,
-        availability: profileData.availability,
-        relocation_willingness: profileData.relocationWillingness,
-        certifications: profileData.certifications,
-        languages: profileData.languages,
-        portfolio_url: profileData.portfolioUrl || null,
-        linkedin_url: profileData.linkedinUrl || null,
-        onboarding_completed: true,
-        last_active: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      }
+      user_id: user!.id,
+      current_role_title: profileData.jobTitle,
+      job_title: profileData.jobTitle,
+      experience_level: profileData.experienceLevel,
+      industry: profileData.industry,
+      location: profileData.location,
+      skills: profileData.skills,
+      career_goals: profileData.careerGoals,
+      salary_expectations: profileData.salaryExpectations && profileData.salaryExpectations !== '' 
+        ? parseInt(profileData.salaryExpectations) 
+        : null,
+      career_intent: profileData.careerIntent,
+      intent_answers: profileData.intentAnswers,
+      current_job_satisfaction: profileData.currentJobSatisfaction,
+      specific_challenges: profileData.specificChallenges,
+      target_timeframe: profileData.targetTimeframe,
+      career_priorities: profileData.careerPriorities,
+      preferred_work_environment: profileData.preferredWorkEnvironment || null,
+      availability: profileData.availability,
+      relocation_willingness: profileData.relocationWillingness,
+      certifications: profileData.certifications,
+      languages: profileData.languages,
+      portfolio_url: profileData.portfolioUrl || null,
+      linkedin_url: profileData.linkedinUrl || null,
+      profile_completion_score: profileCompletion, // ADD THIS LINE
+      onboarding_completed: true,
+      last_active: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    }
 
       const { data: existingProfile } = await supabase
         .from('user_profiles')

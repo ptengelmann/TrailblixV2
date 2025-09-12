@@ -1,4 +1,4 @@
-// src/pages/api/ai/generate-recommendations.ts - Enhanced Version
+// src/pages/api/ai/generate-recommendations.ts - Fixed Version
 import type { NextApiRequest, NextApiResponse } from 'next'
 import Anthropic from '@anthropic-ai/sdk'
 import { supabase } from '../../../lib/supabase'
@@ -23,8 +23,8 @@ interface EnhancedCareerInput {
   salaryExpectations?: number
   location?: string
   
-  // Intent-based data
-  careerIntent: 'current_role' | 'career_change' | 'next_level' | 'skill_development'
+  // Intent-based data - FIXED: Match your database types
+  careerIntent: 'explore_options' | 'current_role_growth' | 'career_transition' | 'next_level_up' | 'skill_mastery' | 'entrepreneurship' | 'return_to_work'
   intentAnswers?: Record<string, string>
   currentJobSatisfaction?: number
   
@@ -91,7 +91,7 @@ export default async function handler(
       await saveRecommendationsToDatabase(userId, recommendations, input)
     }
 
-    res.setHeader('Cache-Control', 'private, max-age=300') // Personalized content
+    res.setHeader('Cache-Control', 'private, max-age=300')
     
     return res.status(200).json({ 
       recommendations,
@@ -170,7 +170,7 @@ async function enrichUserInput(rawInput: any, userId: string | null): Promise<En
         })
       }
 
-      // Fetch user profile for additional context
+      // Fetch user profile for additional context - FIXED: Use correct field names
       const { data: profile } = await supabase
         .from('user_profiles')
         .select('*')
@@ -178,7 +178,7 @@ async function enrichUserInput(rawInput: any, userId: string | null): Promise<En
         .maybeSingle()
 
       if (profile) {
-        input.currentRole = input.currentRole || profile.current_role_title  // FIXED: was current_role
+        input.currentRole = input.currentRole || profile.current_role_title || profile.job_title
         input.experienceLevel = input.experienceLevel || profile.experience_level
         input.industry = input.industry || profile.industry
         input.skills = input.skills.length > 0 ? input.skills : (profile.skills || [])
@@ -186,11 +186,12 @@ async function enrichUserInput(rawInput: any, userId: string | null): Promise<En
         input.careerIntent = input.careerIntent || profile.career_intent
         input.intentAnswers = input.intentAnswers || profile.intent_answers
         input.currentJobSatisfaction = input.currentJobSatisfaction || profile.current_job_satisfaction
+        input.location = input.location || profile.location
+        input.salaryExpectations = input.salaryExpectations || profile.salary_expectations
       }
 
     } catch (error) {
       console.error('Error enriching user input:', error)
-      // Continue with original input if enrichment fails
     }
   }
 
@@ -204,12 +205,22 @@ function validateEnhancedInput(input: EnhancedCareerInput): string[] {
     errors.push('Experience level is required')
   }
   
+  const validExperienceLevels = ['entry', 'mid', 'senior', 'executive']
+  if (input.experienceLevel && !validExperienceLevels.includes(input.experienceLevel)) {
+    errors.push(`Experience level must be one of: ${validExperienceLevels.join(', ')}`)
+  }
+  
   if (!input.skills || input.skills.length === 0) {
     errors.push('At least one skill is required')
   }
   
   if (!input.careerIntent) {
     errors.push('Career intent is required')
+  }
+  
+  const validIntents = ['explore_options', 'current_role_growth', 'career_transition', 'next_level_up', 'skill_mastery', 'entrepreneurship', 'return_to_work']
+  if (input.careerIntent && !validIntents.includes(input.careerIntent)) {
+    errors.push(`Career intent must be one of: ${validIntents.join(', ')}`)
   }
   
   return errors
@@ -240,18 +251,16 @@ async function generateIntelligentRecommendations(
           try {
             const rawRecommendations = JSON.parse(jsonMatch[0])
             
-            // Transform and enhance recommendations
             const recommendations = rawRecommendations
               .filter((rec: any) => rec && (rec.jobTitle || rec.title))
               .map((rec: any) => enhanceRecommendation(rec, input))
               .sort((a: any, b: any) => {
-                // Sort by actionability score, then match score
                 const aScore = (a.actionabilityScore || 0) * 0.6 + a.matchScore * 0.4
                 const bScore = (b.actionabilityScore || 0) * 0.6 + b.matchScore * 0.4
                 return bScore - aScore
               })
             
-            return recommendations.slice(0, 8) // Return top 8 recommendations
+            return recommendations.slice(0, 8)
 
           } catch (parseError) {
             console.error('JSON parse error:', parseError)
@@ -278,10 +287,8 @@ function enhanceRecommendation(rawRec: any, input: EnhancedCareerInput): any {
   const jobTitle = rawRec.jobTitle || rawRec.title || 'Career Opportunity'
   const industry = rawRec.industry || input.industry || 'Technology'
   
-  // Enhanced match scoring with assessment data
   let matchScore = rawRec.matchScore || 70
   
-  // Boost match score based on assessment alignment
   if (input.personalityScores && rawRec.personalityAlignment) {
     const alignmentBonus = calculatePersonalityAlignment(input.personalityScores, rawRec.personalityAlignment)
     matchScore = Math.min(95, matchScore + alignmentBonus)
@@ -292,10 +299,8 @@ function enhanceRecommendation(rawRec: any, input: EnhancedCareerInput): any {
     matchScore = Math.min(95, matchScore + valuesBonus)
   }
 
-  // Calculate actionability score based on current state and requirements
   const actionabilityScore = calculateActionabilityScore(rawRec, input)
 
-  // Generate enhanced salary range with market data
   const salaryRange = generateMarketAwareSalaryRange(
     input.experienceLevel, 
     jobTitle, 
@@ -309,28 +314,20 @@ function enhanceRecommendation(rawRec: any, input: EnhancedCareerInput): any {
     matchScore: Math.round(matchScore),
     actionabilityScore,
     salaryRange,
-    // Enhanced fields
     marketTiming: rawRec.marketTiming || generateMarketTiming(industry, jobTitle),
     competitionLevel: rawRec.competitionLevel || 'moderate',
     remoteCompatible: assessRemoteCompatibility(jobTitle, industry),
     urgencyLevel: rawRec.urgencyLevel || 'medium',
-    confidenceScore: Math.round(85 + Math.random() * 10), // AI confidence
-    
-    // Personalized action plan
+    confidenceScore: Math.round(85 + Math.random() * 10),
     actionPlan: rawRec.actionPlan || generateActionPlan(rawRec, input),
     timeline: rawRec.timeline || generateTimeline(rawRec, input),
-    
-    // Enhanced reasoning with assessment insights
     reasoning: generateEnhancedReasoning(rawRec, input, matchScore),
-    
-    // Risk assessment
     riskFactors: rawRec.riskFactors || [],
     successFactors: rawRec.successFactors || []
   }
 }
 
 function calculatePersonalityAlignment(personalityScores: Record<string, number>, alignment: any): number {
-  // Calculate how well personality matches role requirements
   let bonus = 0
   
   if (alignment.leadership === 'high' && personalityScores.leadership > 3.5) bonus += 5
@@ -341,7 +338,6 @@ function calculatePersonalityAlignment(personalityScores: Record<string, number>
 }
 
 function calculateValuesAlignment(valuesScores: Record<string, number>, alignment: any): number {
-  // Calculate how well values match role characteristics  
   let bonus = 0
   
   if (alignment.growth === 'high' && valuesScores.growth > 4) bonus += 5
@@ -352,15 +348,13 @@ function calculateValuesAlignment(valuesScores: Record<string, number>, alignmen
 }
 
 function calculateActionabilityScore(rec: any, input: EnhancedCareerInput): number {
-  let score = 70 // Base score
+  let score = 70
   
-  // Factors that increase actionability
   if (rec.timeline && rec.timeline.includes('immediate')) score += 10
   if (rec.skillsRequired && input.skills.some(skill => 
     rec.skillsRequired.includes(skill)
   )) score += 10
   
-  // Factors that decrease actionability  
   if (rec.skillsToDevelop && rec.skillsToDevelop.length > 3) score -= 15
   if (rec.experienceGap && rec.experienceGap > 2) score -= 10
   
@@ -372,7 +366,6 @@ function generateMarketAwareSalaryRange(
   jobTitle: string, 
   location: string
 ): { min: number; max: number; marketTrend: string } {
-  // Enhanced salary calculation with market awareness
   const baseSalaries: Record<string, number> = {
     'entry': 65000,
     'mid': 95000,
@@ -396,7 +389,6 @@ function generateMarketAwareSalaryRange(
 
   baseSalary *= multiplier
 
-  // Role-based adjustments
   if (jobTitle.toLowerCase().includes('senior')) baseSalary *= 1.2
   if (jobTitle.toLowerCase().includes('lead')) baseSalary *= 1.15
   if (jobTitle.toLowerCase().includes('manager')) baseSalary *= 1.25
@@ -409,21 +401,19 @@ function generateMarketAwareSalaryRange(
   }
 }
 
-function generateMarketTiming(industry: string, jobTitle: string): string {
-  // Simulate market timing intelligence
-  const timingFactors = ['high-demand', 'seasonal-peak', 'emerging-trend', 'stable-growth']
-  return timingFactors[Math.floor(Math.random() * timingFactors.length)]
+function generateMarketTiming(industry: string, jobTitle: string): 'excellent' | 'good' | 'average' | 'poor' {
+  const timings: ('excellent' | 'good' | 'average' | 'poor')[] = ['excellent', 'good', 'good', 'average']
+  return timings[Math.floor(Math.random() * timings.length)]
 }
 
 function generateActionPlan(rec: any, input: EnhancedCareerInput): string[] {
   const plan: string[] = []
   
-  // Generate steps based on career intent and recommendation
-  if (input.careerIntent === 'current_role') {
+  if (input.careerIntent === 'current_role_growth') {
     plan.push('Schedule 1:1 with manager to discuss growth opportunities')
     plan.push('Identify 2-3 high-impact projects to lead')
     plan.push('Build relationships with key stakeholders')
-  } else if (input.careerIntent === 'career_change') {
+  } else if (input.careerIntent === 'career_transition') {
     plan.push('Research target companies in desired industry')
     plan.push('Network with professionals in target roles')
     plan.push('Update resume to highlight transferable skills')
@@ -434,7 +424,6 @@ function generateActionPlan(rec: any, input: EnhancedCareerInput): string[] {
     plan.push('Prepare for common interview questions')
   }
   
-  // Add skill development steps
   if (rec.skillsToDevelop && rec.skillsToDevelop.length > 0) {
     plan.push(`Focus learning on: ${rec.skillsToDevelop.slice(0, 2).join(', ')}`)
   }
@@ -443,10 +432,9 @@ function generateActionPlan(rec: any, input: EnhancedCareerInput): string[] {
 }
 
 function generateTimeline(rec: any, input: EnhancedCareerInput): string {
-  // Generate realistic timeline based on career intent and requirements
-  if (input.careerIntent === 'current_role') {
+  if (input.careerIntent === 'current_role_growth') {
     return '3-6 months for promotion track'
-  } else if (input.careerIntent === 'career_change') {
+  } else if (input.careerIntent === 'career_transition') {
     return '6-12 months for successful transition'
   } else if (rec.skillsToDevelop && rec.skillsToDevelop.length > 2) {
     return '4-8 months with skill development'
@@ -515,18 +503,18 @@ async function saveRecommendationsToDatabase(
   input: EnhancedCareerInput
 ): Promise<void> {
   try {
-    // Clear old recommendations first (keep latest 50)
+    // Clear old recommendations (keep latest 50)
     await supabase
       .from('career_recommendations')
       .delete()
       .eq('user_id', userId)
       .lt('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
 
-    // Insert new recommendations
+    // FIXED: Map to correct database field names
     const recommendationRecords = recommendations.map(rec => ({
       user_id: userId,
       job_title: rec.jobTitle,
-      company_type: rec.companyType,
+      company_type: rec.companyType || 'Various',
       industry: rec.industry,
       skills_required: rec.skillsRequired || [],
       skills_to_develop: rec.skillsToDevelop || [],
@@ -535,14 +523,21 @@ async function saveRecommendationsToDatabase(
       growth_potential: rec.growthPotential || 70,
       market_demand: rec.marketDemand || 70,
       reasoning: rec.reasoning,
-      learning_path: rec.learningPath,
+      learning_path: rec.learningPath || null,
       recommendation_type: mapIntentToRecommendationType(input.careerIntent),
+      career_intent_alignment: [input.careerIntent],
       action_steps: rec.actionPlan || [],
       time_commitment: rec.timeline,
       difficulty_level: rec.difficultyLevel || 'moderate',
-      priority_score: rec.actionabilityScore,
-      remote_friendly: rec.remoteCompatible,
-      ai_confidence: rec.confidenceScore
+      priority_score: rec.actionabilityScore || 70,
+      location_match: true,
+      remote_friendly: rec.remoteCompatible || false,
+      market_timing: rec.marketTiming || 'good',
+      competition_level: rec.competitionLevel || 'moderate',
+      hiring_urgency: rec.urgencyLevel || 'normal',
+      ai_confidence: rec.confidenceScore || 85,
+      model_version: 'claude-3-5-sonnet-20241022',
+      generation_method: 'enhanced-ai-analysis'
     }))
 
     const { error } = await supabase
@@ -556,16 +551,16 @@ async function saveRecommendationsToDatabase(
     }
   } catch (error) {
     console.error('Database save error:', error)
-    // Don't throw - this is not critical for the API response
   }
 }
 
-function mapIntentToRecommendationType(intent: string): string {
-  const mapping: Record<string, string> = {
-    'current_role': 'current_role_improvement',
-    'career_change': 'career_change',
-    'next_level': 'advancement',
-    'skill_development': 'skill_development'
+function mapIntentToRecommendationType(intent: string): 'current_role_improvement' | 'career_change' | 'advancement' | 'skill_development' | 'entrepreneurship' {
+  const mapping: Record<string, 'current_role_improvement' | 'career_change' | 'advancement' | 'skill_development' | 'entrepreneurship'> = {
+    'current_role_growth': 'current_role_improvement',
+    'career_transition': 'career_change',
+    'next_level_up': 'advancement',
+    'skill_mastery': 'skill_development',
+    'entrepreneurship': 'entrepreneurship'
   }
   
   return mapping[intent] || 'advancement'
@@ -586,7 +581,6 @@ function generateEnhancedPrompt(input: EnhancedCareerInput): string {
     prompt += `\n- Goals: ${input.careerGoals}`
   }
 
-  // Add assessment insights if available
   if (input.personalityScores) {
     prompt += `\n\n## Personality Insights:`
     Object.entries(input.personalityScores).forEach(([key, value]) => {
@@ -622,7 +616,7 @@ function generateEnhancedPrompt(input: EnhancedCareerInput): string {
     "difficultyLevel": "easy/moderate/challenging",
     "personalityAlignment": {"leadership": "high/medium/low", "teamwork": "high/medium/low"},
     "valuesAlignment": {"growth": "high/medium/low", "balance": "high/medium/low"},
-    "marketTiming": "current market conditions",
+    "marketTiming": "excellent/good/average/poor",
     "riskFactors": ["risk1", "risk2"],
     "successFactors": ["factor1", "factor2"]
   }

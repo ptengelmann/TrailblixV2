@@ -37,6 +37,26 @@ interface UserProfile {
   location: string
 }
 
+interface LearningPath {
+  id?: string
+  title: string
+  description: string
+  target_skills: string[]
+  estimated_duration: string
+  difficulty_level: 'beginner' | 'intermediate' | 'advanced' | 'expert'
+  steps: Array<{
+    title: string
+    description: string
+    step_type: 'course' | 'certification' | 'project' | 'reading' | 'practice'
+    duration: string
+    resources: {
+      courses?: string[]
+      books?: string[]
+      websites?: string[]
+    }
+  }>
+}
+
 // Job Search Integration Component
 interface JobSearchButtonsProps {
   jobTitle: string
@@ -406,6 +426,8 @@ export default function Recommendations() {
   const [error, setError] = useState('')
   const [selectedRecommendation, setSelectedRecommendation] = useState<CareerRecommendation | null>(null)
   const [savedRecommendations, setSavedRecommendations] = useState<string[]>([])
+  const [generatingLearningPath, setGeneratingLearningPath] = useState(false)
+  const [currentLearningPath, setCurrentLearningPath] = useState<LearningPath | null>(null)
 
   useEffect(() => {
     if (user) {
@@ -558,6 +580,70 @@ export default function Recommendations() {
     if (score >= 60) return 'from-yellow-500 to-orange-600'
     return 'from-red-500 to-red-600'
   }, [])
+
+  // Learning Path Functions
+  const generateLearningPath = async (recommendation: CareerRecommendation) => {
+    try {
+      setGeneratingLearningPath(true)
+      
+      // Get auth token properly from Supabase
+      const { data: { session } } = await supabase.auth.getSession()
+      const authToken = session?.access_token
+      
+      const response = await fetch('/api/learning-paths/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': authToken ? `Bearer ${authToken}` : ''
+        },
+        body: JSON.stringify({
+          targetRole: recommendation.jobTitle,
+          currentSkills: userProfile?.skills || [],
+          skillsToLearn: recommendation.skillsToDevelop || [],
+          experienceLevel: mapExperienceLevel(userProfile?.experienceLevel || 'mid'),
+          careerIntent: 'skill_mastery',
+          timeCommitment: '5-10 hours per week',
+          budget: 'under $500'
+        })
+      })
+
+      if (!response.ok) {
+        throw new Error('Failed to generate learning path')
+      }
+
+      const { learningPath, steps } = await response.json()
+      
+      setCurrentLearningPath({
+        ...learningPath,
+        steps: steps || []
+      })
+      
+      setSelectedRecommendation(recommendation)
+
+    } catch (error) {
+      console.error('Learning path generation error:', error)
+      setError('Failed to generate learning path. Showing basic recommendation instead.')
+      setSelectedRecommendation(recommendation)
+    } finally {
+      setGeneratingLearningPath(false)
+    }
+  }
+
+  const mapExperienceLevel = (level: string): 'beginner' | 'intermediate' | 'advanced' | 'expert' => {
+    const mapping: Record<string, 'beginner' | 'intermediate' | 'advanced' | 'expert'> = {
+      'entry': 'beginner',
+      'mid': 'intermediate',
+      'senior': 'advanced',
+      'executive': 'expert'
+    }
+    return mapping[level] || 'intermediate'
+  }
+
+  const resetModal = () => {
+    setSelectedRecommendation(null)
+    setCurrentLearningPath(null)
+    setGeneratingLearningPath(false)
+  }
 
   if (loading) {
     return (
@@ -892,12 +978,22 @@ export default function Recommendations() {
                             <Button 
                               size="sm" 
                               className="w-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:shadow-lg hover:shadow-violet-500/25 group-hover:scale-105 transition-all"
-                              onClick={() => setSelectedRecommendation(rec)}
+                              onClick={() => generateLearningPath(rec)}
+                              disabled={generatingLearningPath}
                             >
-                              <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                              </svg>
-                              View Learning Path
+                              {generatingLearningPath ? (
+                                <>
+                                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin mr-2"></div>
+                                  Generating Path...
+                                </>
+                              ) : (
+                                <>
+                                  <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                                  </svg>
+                                  Generate Learning Path
+                                </>
+                              )}
                             </Button>
                             <Button 
                               size="sm" 
@@ -943,108 +1039,185 @@ export default function Recommendations() {
             </div>
           )}
 
-          {/* Enhanced Learning Path Modal */}
+          {/* Enhanced Modal */}
           {selectedRecommendation && (
-            <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-300">
-              <div className="bg-slate-900/95 backdrop-blur-xl rounded-3xl max-w-4xl w-full border border-slate-700/50 shadow-2xl max-h-[85vh] overflow-y-auto animate-in slide-in-from-bottom-4 duration-300">
-                <div className="p-8">
-                  <div className="flex justify-between items-start mb-8">
-                    <div className="flex items-start space-x-4">
-                      <div className="w-16 h-16 bg-gradient-to-br from-violet-600 to-indigo-600 rounded-3xl flex items-center justify-center flex-shrink-0">
-                        <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                        </svg>
-                      </div>
-                      <div>
-                        <h3 className="text-3xl font-bold text-white mb-3">Learning Path</h3>
-                        <p className="text-slate-400 text-lg">{selectedRecommendation.jobTitle}</p>
-                        <div className="flex items-center mt-2">
-                          <div className={`px-3 py-1 rounded-lg text-sm font-medium ${getMatchScoreColor(selectedRecommendation.matchScore)}`}>
-                            {selectedRecommendation.matchScore}% Match
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+              <div className="bg-slate-900 rounded-3xl border border-slate-700 max-w-4xl w-full max-h-[90vh] overflow-hidden shadow-2xl">
+                {/* Modal Header */}
+                <div className="flex items-center justify-between p-8 border-b border-slate-700/50">
+                  <div>
+                    <h3 className="text-3xl font-bold text-white mb-2">{selectedRecommendation.jobTitle}</h3>
+                    <p className="text-slate-400 text-lg">Learning Path & Career Development</p>
+                  </div>
+                  <button
+                    onClick={resetModal}
+                    className="w-12 h-12 flex items-center justify-center rounded-2xl bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:text-white hover:bg-slate-700/50 transition-all group"
+                  >
+                    <svg className="w-6 h-6 group-hover:rotate-90 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+
+                {/* Modal Content */}
+                <div className="p-8 max-h-[calc(90vh-200px)] overflow-y-auto">
+                  {currentLearningPath ? (
+                    <div className="space-y-8">
+                      {/* Learning Path Overview */}
+                      <div className="p-6 bg-gradient-to-r from-violet-500/10 to-indigo-500/10 border border-violet-500/20 rounded-2xl">
+                        <h4 className="text-xl font-bold text-white mb-3">{currentLearningPath.title}</h4>
+                        <p className="text-violet-300 mb-4">{currentLearningPath.description}</p>
+                        <div className="grid grid-cols-2 gap-4 text-sm">
+                          <div>
+                            <span className="text-slate-400">Duration:</span>
+                            <span className="text-white font-medium ml-2">{currentLearningPath.estimated_duration}</span>
                           </div>
+                          <div>
+                            <span className="text-slate-400">Difficulty:</span>
+                            <span className={`font-medium ml-2 capitalize ${
+                              currentLearningPath.difficulty_level === 'beginner' ? 'text-green-400' :
+                              currentLearningPath.difficulty_level === 'intermediate' ? 'text-yellow-400' :
+                              currentLearningPath.difficulty_level === 'advanced' ? 'text-orange-400' :
+                              'text-red-400'
+                            }`}>{currentLearningPath.difficulty_level}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Learning Steps */}
+                      <div>
+                        <h4 className="text-xl font-bold text-white mb-6 flex items-center">
+                          <svg className="w-6 h-6 mr-3 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h2m0-4h8m0 4H9m0-10V7a2 2 0 012-2h2" />
+                          </svg>
+                          Learning Steps ({currentLearningPath.steps.length})
+                        </h4>
+                        
+                        <div className="space-y-4">
+                          {currentLearningPath.steps.map((step, index) => (
+                            <div key={index} className="p-6 bg-slate-800/40 rounded-2xl border border-slate-700/30 hover:border-blue-500/30 transition-all group">
+                              <div className="flex items-start justify-between mb-4">
+                                <div className="flex items-start space-x-4">
+                                  <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-white font-bold ${
+                                    step.step_type === 'course' ? 'bg-blue-600' :
+                                    step.step_type === 'certification' ? 'bg-green-600' :
+                                    step.step_type === 'project' ? 'bg-purple-600' :
+                                    step.step_type === 'reading' ? 'bg-orange-600' :
+                                    'bg-indigo-600'
+                                  }`}>
+                                    {index + 1}
+                                  </div>
+                                  <div className="flex-1">
+                                    <h5 className="text-lg font-bold text-white group-hover:text-blue-200 transition-colors">{step.title}</h5>
+                                    <p className="text-slate-400 mt-1">{step.description}</p>
+                                    <div className="flex items-center mt-3 space-x-4 text-sm">
+                                      <span className={`px-3 py-1 rounded-lg capitalize ${
+                                        step.step_type === 'course' ? 'bg-blue-500/20 text-blue-300' :
+                                        step.step_type === 'certification' ? 'bg-green-500/20 text-green-300' :
+                                        step.step_type === 'project' ? 'bg-purple-500/20 text-purple-300' :
+                                        step.step_type === 'reading' ? 'bg-orange-500/20 text-orange-300' :
+                                        'bg-indigo-500/20 text-indigo-300'
+                                      }`}>{step.step_type}</span>
+                                      <span className="text-slate-500">{step.duration}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Resources */}
+                              {step.resources && (
+                                <div className="mt-4 pl-14">
+                                  {step.resources.courses && (
+                                    <div className="mb-3">
+                                      <span className="text-sm font-medium text-slate-400">Courses: </span>
+                                      <span className="text-sm text-slate-300">{step.resources.courses.join(', ')}</span>
+                                    </div>
+                                  )}
+                                  {step.resources.books && (
+                                    <div className="mb-3">
+                                      <span className="text-sm font-medium text-slate-400">Books: </span>
+                                      <span className="text-sm text-slate-300">{step.resources.books.join(', ')}</span>
+                                    </div>
+                                  )}
+                                  {step.resources.websites && (
+                                    <div className="mb-3">
+                                      <span className="text-sm font-medium text-slate-400">Resources: </span>
+                                      <span className="text-sm text-slate-300">{step.resources.websites.join(', ')}</span>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Target Skills */}
+                      <div>
+                        <h4 className="text-xl font-bold text-white mb-4 flex items-center">
+                          <svg className="w-6 h-6 mr-3 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                          </svg>
+                          Skills You'll Master
+                        </h4>
+                        <div className="flex flex-wrap gap-2">
+                          {currentLearningPath.target_skills.map((skill, index) => (
+                            <span key={index} className="px-3 py-2 bg-violet-500/20 text-violet-300 text-sm rounded-xl border border-violet-500/30">
+                              {skill}
+                            </span>
+                          ))}
                         </div>
                       </div>
                     </div>
-                    <button
-                      onClick={() => setSelectedRecommendation(null)}
-                      className="w-12 h-12 flex items-center justify-center rounded-2xl bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:text-white hover:bg-slate-700/50 transition-all group"
-                    >
-                      <svg className="w-6 h-6 group-hover:rotate-90 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    </button>
-                  </div>
-
-                  {selectedRecommendation.learningPath ? (
+                  ) : selectedRecommendation?.learningPath ? (
+                    // Fallback to basic learning path if generation failed
                     <div className="space-y-8">
                       {selectedRecommendation.learningPath.courses && (
                         <div>
-                          <h4 className="text-xl font-bold text-white mb-6 flex items-center">
+                          <h4 className="text-xl font-bold text-white mb-4 flex items-center">
                             <svg className="w-6 h-6 mr-3 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13" />
                             </svg>
-                            Recommended Courses ({selectedRecommendation.learningPath.courses.length})
+                            Recommended Courses
                           </h4>
-                          <div className="grid gap-4">
+                          <div className="space-y-3">
                             {selectedRecommendation.learningPath.courses.map((course, index) => (
-                              <div key={index} className="flex items-center p-4 bg-slate-800/40 rounded-2xl border border-slate-700/30 hover:border-blue-500/50 hover:bg-slate-800/60 transition-all group">
-                                <div className="w-12 h-12 bg-gradient-to-br from-blue-600 to-cyan-600 rounded-xl flex items-center justify-center mr-4 group-hover:scale-110 transition-transform">
-                                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                                  </svg>
-                                </div>
-                                <div className="flex-1">
-                                  <span className="text-white font-medium text-lg">{course}</span>
-                                </div>
-                                <svg className="w-5 h-5 text-slate-400 group-hover:text-blue-400 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                                </svg>
+                              <div key={index} className="p-4 bg-slate-800/40 rounded-xl border border-slate-700/30">
+                                <p className="text-slate-300">{course}</p>
                               </div>
                             ))}
                           </div>
                         </div>
                       )}
-
+                      
                       {selectedRecommendation.learningPath.certifications && (
                         <div>
-                          <h4 className="text-xl font-bold text-white mb-6 flex items-center">
+                          <h4 className="text-xl font-bold text-white mb-4 flex items-center">
                             <svg className="w-6 h-6 mr-3 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                             </svg>
-                            Recommended Certifications ({selectedRecommendation.learningPath.certifications.length})
+                            Certifications
                           </h4>
-                          <div className="grid gap-4">
+                          <div className="space-y-3">
                             {selectedRecommendation.learningPath.certifications.map((cert, index) => (
-                              <div key={index} className="flex items-center p-4 bg-slate-800/40 rounded-2xl border border-slate-700/30 hover:border-green-500/50 hover:bg-slate-800/60 transition-all group">
-                                <div className="w-12 h-12 bg-gradient-to-br from-green-600 to-emerald-600 rounded-xl flex items-center justify-center mr-4 group-hover:scale-110 transition-transform">
-                                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                  </svg>
-                                </div>
-                                <div className="flex-1">
-                                  <span className="text-white font-medium text-lg">{cert}</span>
-                                </div>
-                                <svg className="w-5 h-5 text-slate-400 group-hover:text-green-400 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                                </svg>
+                              <div key={index} className="p-4 bg-slate-800/40 rounded-xl border border-slate-700/30">
+                                <p className="text-slate-300">{cert}</p>
                               </div>
                             ))}
                           </div>
                         </div>
                       )}
-
+                      
                       {selectedRecommendation.learningPath.timeline && (
                         <div>
-                          <h4 className="text-xl font-bold text-white mb-6 flex items-center">
+                          <h4 className="text-xl font-bold text-white mb-4 flex items-center">
                             <svg className="w-6 h-6 mr-3 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                             </svg>
-                            Estimated Timeline
+                            Timeline
                           </h4>
-                          <div className="p-6 bg-gradient-to-r from-violet-500/10 to-indigo-500/10 border border-violet-500/20 rounded-2xl">
-                            <p className="text-violet-300 text-lg leading-relaxed">
-                              {selectedRecommendation.learningPath.timeline}
-                            </p>
+                          <div className="p-4 bg-slate-800/40 rounded-xl border border-slate-700/30">
+                            <p className="text-slate-300">{selectedRecommendation.learningPath.timeline}</p>
                           </div>
                         </div>
                       )}
@@ -1053,33 +1226,15 @@ export default function Recommendations() {
                     <div className="text-center py-16">
                       <div className="w-20 h-20 bg-slate-700/50 rounded-3xl flex items-center justify-center mx-auto mb-6">
                         <svg className="w-10 h-10 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13" />
                         </svg>
                       </div>
-                      <h4 className="text-2xl font-bold text-white mb-4">Learning Path Coming Soon</h4>
-                      <p className="text-slate-400 text-lg max-w-md mx-auto">
-                        Detailed learning paths with courses, certifications, and timelines will be generated with your next recommendation update.
+                      <h4 className="text-2xl font-bold text-white mb-4">Generate Learning Path</h4>
+                      <p className="text-slate-400 text-lg max-w-md mx-auto mb-6">
+                        Click "Generate Learning Path" to create a personalized step-by-step guide for this career opportunity.
                       </p>
                     </div>
                   )}
-
-                  <div className="mt-8 flex justify-end space-x-4">
-                    <Button 
-                      variant="outline"
-                      onClick={() => setSelectedRecommendation(null)}
-                      className="border-slate-600 text-slate-300 hover:text-white hover:border-slate-500"
-                    >
-                      Close
-                    </Button>
-                    <Button 
-                      className="bg-gradient-to-r from-violet-600 to-indigo-600 hover:shadow-lg hover:shadow-violet-500/25"
-                    >
-                      <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
-                      </svg>
-                      Save Learning Path
-                    </Button>
-                  </div>
                 </div>
               </div>
             </div>
